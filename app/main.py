@@ -1,22 +1,32 @@
-"""Todo REST API - FastAPI + SQLite (stdlib). Showcase project."""
-import os, sqlite3
+"""Todo web app + REST API - FastAPI. Showcase project.
+
+SQLite by default; set DATABASE_URL to a postgresql:// URL (e.g. a
+Supabase pooler string) to use Postgres instead -- see app.db and the
+README. Server-rendered dashboard/forms live in app.web; the JSON API
+below shares the same database. Optional API-key/JWT auth (off unless
+API_KEY or JWT_SECRET is set) lives in app.auth.
+"""
+import os
 from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
-DB = os.getenv("TODO_DB", "todos.db")
-app = FastAPI(title="Todo API", version="1.0.0")
+from app.auth import OptionalAuthMiddleware
+from app.db import connect
+
+DB = os.getenv("TODO_DB", "todos.db")  # legacy SQLite path default
+app = FastAPI(title="Todo", version="1.2.0")
+app.add_middleware(OptionalAuthMiddleware)
+
+SCHEMA = """CREATE TABLE IF NOT EXISTS todos(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL CHECK(length(trim(title)) BETWEEN 1 AND 200),
+    done INTEGER NOT NULL DEFAULT 0,
+    priority TEXT NOT NULL DEFAULT 'medium',
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"""
 
 def db():
-    conn = sqlite3.connect(DB)
-    conn.row_factory = sqlite3.Row
-    conn.execute("""CREATE TABLE IF NOT EXISTS todos(
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        title TEXT NOT NULL CHECK(length(trim(title)) BETWEEN 1 AND 200),
-        done INTEGER NOT NULL DEFAULT 0,
-        priority TEXT NOT NULL DEFAULT 'medium',
-        created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
-    return conn
+    return connect("TODO_DB", "todos.db", SCHEMA)
 
 def now(): return datetime.now(timezone.utc).isoformat()
 def row(r): return {**dict(r), "done": bool(r["done"])}
@@ -84,3 +94,8 @@ def delete(todo_id: int):
         cur = c.execute("DELETE FROM todos WHERE id=?", (todo_id,))
     if cur.rowcount == 0: raise HTTPException(404, "not found")
     return {"deleted": True}
+
+# Server-rendered web UI (dashboard + HTML forms); JSON API above unchanged.
+from app.web import create_web_router  # noqa: E402
+
+app.include_router(create_web_router(db, now))
